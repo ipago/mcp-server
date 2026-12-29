@@ -51,7 +51,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
     "search_docs",
     {
       description: "Searches the iPago documentation and returns matching pages with url, title and excerpt.",
-      inputSchema: { query: z.string().min(1).describe("Search terms") },
+      inputSchema: { query: z.string().min(1).max(200).describe("Search terms") },
     },
     async ({ query }) => {
       try {
@@ -132,12 +132,6 @@ export function buildMcpServer(ctx: McpContext): McpServer {
   apiTool("list_webhook_endpoints", "Returns a page of webhook endpoints.", listShape, (a) =>
     api.webhookEndpoints.list(a));
   apiTool(
-    "create_webhook_endpoint",
-    "Creates a webhook endpoint and returns it including its signing secret, which is shown once and cannot be retrieved later.",
-    { url: z.string().url().describe("HTTPS URL that receives events"), events: z.array(z.string()).optional() },
-    (a) => api.webhookEndpoints.create(a),
-  );
-  apiTool(
     "send_test_event",
     "Sends a test event to a webhook endpoint and returns the delivery result.",
     { endpoint_id: objectId().describe("Webhook endpoint id") },
@@ -148,6 +142,19 @@ export function buildMcpServer(ctx: McpContext): McpServer {
   apiTool("list_payouts", "Returns a page of payouts.", { ...listShape, status }, (a) => api.payouts.list(a));
 
   if (ctx.mode === "test") {
+    apiTool(
+      "create_webhook_endpoint",
+      "Creates a webhook endpoint (test mode only) and returns it including its signing secret, which is shown once and cannot be retrieved later.",
+      {
+        url: z
+          .string()
+          .url()
+          .refine((u) => new URL(u).protocol === "https:", "URL must use https:")
+          .describe("HTTPS URL that receives events"),
+        events: z.array(z.string()).optional(),
+      },
+      (a) => api.webhookEndpoints.create(a),
+    );
     apiTool(
       "create_refund",
       "Refunds an order (test mode only) and returns the refund.",
