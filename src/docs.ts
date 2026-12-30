@@ -39,7 +39,7 @@ function countOccurrences(haystack: string, needle: string): number {
 
 /** Scores per term: a title hit weighs 3, each body occurrence 1. */
 export function searchDocs(pages: DocPage[], query: string, limit = 5): DocHit[] {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = [...new Set(query.slice(0, 200).toLowerCase().split(/\s+/).filter(Boolean))].slice(0, 20);
   if (terms.length === 0) return [];
   const hits: DocHit[] = [];
   for (const p of pages) {

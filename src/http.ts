@@ -52,7 +52,30 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+function isAllowedOrigin(origin: string, hostHeader: string | undefined): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  const host = (hostHeader ?? "").toLowerCase();
+  if (host && parsed.host.toLowerCase() === host) return true;
+  const hostname = parsed.hostname.toLowerCase();
+  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]") return true;
+  return parsed.protocol === "https:" && (hostname === "ipago.io" || hostname.endsWith(".ipago.io"));
+}
+
 async function handleMcp(req: IncomingMessage, res: ServerResponse, opts: HttpOptions): Promise<void> {
+  // MCP Streamable HTTP spec: validate Origin when present to prevent DNS rebinding and
+  // cross-site browser requests against local or proxied MCP servers.
+  const originHeader = Array.isArray(req.headers.origin) ? req.headers.origin[0] : req.headers.origin;
+  if (originHeader !== undefined && !isAllowedOrigin(originHeader, req.headers.host)) {
+    sendJson(res, 403, rpcError(-32001, "Origin not allowed"));
+    return;
+  }
+
   const rawHeader = req.headers.authorization;
   const header = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
   const parsed = readApiKey(header);
