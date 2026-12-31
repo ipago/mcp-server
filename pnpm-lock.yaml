@@ -27,7 +27,7 @@ importers:
         specifier: ^22.0.0
         version: 22.20.8
       eslint:
-        specifier: ^10.0.0
+        specifier: ^10.17.0
         version: 10.17.0
       tsup:
         specifier: ^9.0.0
