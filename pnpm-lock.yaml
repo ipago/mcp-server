@@ -39,7 +39,7 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
       typescript-eslint:
-        specifier: ^8.33.0
+        specifier: ^8.77.0
         version: 8.79.0(eslint@10.17.0)(typescript@6.0.3)
       vitest:
         specifier: ^2.0.0
