@@ -75,21 +75,28 @@ export function createDocsSource(opts: DocsSourceOptions) {
   const now = opts.now ?? Date.now;
   const timeoutMs = opts.timeoutMs ?? 10_000;
 
-  async function getText(url: string): Promise<string> {
+  const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+  const MAX_PAGE_CACHE_ENTRIES = 200;
+
+  async function getText(url: string, label: string): Promise<string> {
     const ctrl = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         ctrl.abort();
-        reject(new Error(`Request to ${url} timed out after ${timeoutMs}ms`));
+        reject(new Error(`Documentation request (${label}) timed out after ${timeoutMs}ms`));
       }, timeoutMs);
     });
     try {
       return await Promise.race([
         (async () => {
-          const res = await fetchImpl(url, { signal: ctrl.signal });
-          if (!res.ok) throw new Error(`Request to ${url} failed with status ${res.status}`);
-          return res.text();
+          const res = await fetchImpl(url, { signal: ctrl.signal, redirect: "error" });
+          if (!res.ok) throw new Error(`Documentation request (${label}) failed with status ${res.status}`);
+          const text = await res.text();
+          if (Buffer.byteLength(text, "utf8") > MAX_RESPONSE_BYTES) {
+            throw new Error(`Documentation response (${label}) exceeded size limit`);
+          }
+          return text;
         })(),
         timeout,
       ]);
@@ -99,6 +106,7 @@ export function createDocsSource(opts: DocsSourceOptions) {
   }
 
   let cache: { pages: DocPage[]; at: number } | null = null;
+  const pageCache = new Map<string, { text: string; at: number }>();
   // One load at a time: concurrent callers on a cold or expired cache share this promise instead
   // of each downloading and parsing llms-full.txt. Cleared when it settles, and a failure is never
   // written to the cache, so the next call after a failed load fetches again.
@@ -110,7 +118,7 @@ export function createDocsSource(opts: DocsSourceOptions) {
       if (inflight) return inflight;
       const load = (async () => {
         try {
-          const pages = parseLlmsFull(await getText(`${base}/llms-full.txt`));
+          const pages = parseLlmsFull(await getText(`${base}/llms-full.txt`, "index"));
           cache = { pages, at: now() };
           return pages;
         } finally {
@@ -122,7 +130,15 @@ export function createDocsSource(opts: DocsSourceOptions) {
     },
     async page(slug: string): Promise<string> {
       if (!isSafeDocSlug(slug)) throw new Error(`Unsafe doc slug: ${JSON.stringify(slug)}`);
-      return getText(`${base}/md/${slug}`);
+      const hit = pageCache.get(slug);
+      if (hit && now() - hit.at < ttlMs) return hit.text;
+      const text = await getText(`${base}/md/${slug}`, slug);
+      if (pageCache.size >= MAX_PAGE_CACHE_ENTRIES) {
+        const oldestKey = pageCache.keys().next().value;
+        if (oldestKey !== undefined) pageCache.delete(oldestKey);
+      }
+      pageCache.set(slug, { text, at: now() });
+      return text;
     },
   };
 }

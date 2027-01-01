@@ -59,12 +59,52 @@ function isAllowedOrigin(origin: string, hostHeader: string | undefined): boolea
   } catch {
     return false;
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  const isProd = process.env.NODE_ENV === "production";
+  if (isProd) {
+    if (parsed.protocol !== "https:") return false;
+  } else if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return false;
+  }
   const host = (hostHeader ?? "").toLowerCase();
   if (host && parsed.host.toLowerCase() === host) return true;
   const hostname = parsed.hostname.toLowerCase();
-  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]") return true;
+  if (!isProd && (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]")) return true;
   return parsed.protocol === "https:" && (hostname === "ipago.io" || hostname.endsWith(".ipago.io"));
+}
+
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 120;
+const RATE_LIMIT_MAX_BUCKETS = 10_000;
+
+function createRateLimiter() {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+  return (key: string): boolean => {
+    const now = Date.now();
+    const existing = buckets.get(key);
+    if (!existing || existing.resetAt <= now) {
+      if (buckets.size >= RATE_LIMIT_MAX_BUCKETS) {
+        const oldest = buckets.keys().next().value;
+        if (oldest !== undefined) buckets.delete(oldest);
+      }
+      buckets.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+      return true;
+    }
+    if (existing.count >= RATE_LIMIT_MAX_REQUESTS) return false;
+    existing.count++;
+    return true;
+  };
+}
+
+function clientIp(req: IncomingMessage): string {
+  const cf = req.headers["cf-connecting-ip"];
+  if (typeof cf === "string" && cf.trim()) return cf.trim();
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string") {
+    const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+    const last = parts[parts.length - 1];
+    if (last) return last;
+  }
+  return req.socket.remoteAddress ?? "unknown";
 }
 
 async function handleMcp(req: IncomingMessage, res: ServerResponse, opts: HttpOptions): Promise<void> {
@@ -125,6 +165,7 @@ async function handleMcp(req: IncomingMessage, res: ServerResponse, opts: HttpOp
 }
 
 export function createHttpHandler(opts: HttpOptions): (req: IncomingMessage, res: ServerResponse) => void {
+  const allowRequest = createRateLimiter();
   return (req, res) => {
     const path = (req.url ?? "").split("?")[0];
     const run = async () => {
@@ -132,8 +173,15 @@ export function createHttpHandler(opts: HttpOptions): (req: IncomingMessage, res
         res.writeHead(200, { "content-type": "text/plain" });
         res.end("ok");
       } else if (path === "/mcp") {
-        if (req.method === "POST") await handleMcp(req, res, opts);
-        else sendJson(res, 405, rpcError(-32000, "Method not allowed"), { allow: "POST" });
+        if (req.method !== "POST") {
+          sendJson(res, 405, rpcError(-32000, "Method not allowed"), { allow: "POST" });
+          return;
+        }
+        if (process.env.NODE_ENV !== "test" && !allowRequest(clientIp(req))) {
+          sendJson(res, 429, rpcError(-32001, "Rate limit exceeded"), { "retry-after": "60" });
+          return;
+        }
+        await handleMcp(req, res, opts);
       } else {
         sendJson(res, 404, { error: "not_found" });
       }
