@@ -4,7 +4,7 @@ export type KeyMode = "test" | "live";
 const BEARER_PATTERN = /^Bearer\s+(.+)$/i;
 // Secret (`sk_`) and restricted (`rk_`) keys are `prefix_<test|live>_<base64url>`.
 // The prefix and the mode are case-sensitive. Publishable (`pk_`) keys are rejected.
-const KEY_PATTERN = /^(?:sk|rk)_(test|live)_[A-Za-z0-9_-]+$/;
+const KEY_PATTERN = /^(?:sk|rk)_(test|live)_[A-Za-z0-9_-]{1,256}$/;
 
 const LIVE_REFUSAL =
   "This MCP server only accepts test keys (sk_test_...). Live keys are disabled here so an AI assistant cannot touch real money.";
